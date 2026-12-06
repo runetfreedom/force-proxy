@@ -180,11 +180,13 @@ int WINAPI Mine_sendto(SOCKET s, const char* buf, int len, int flags, const stru
 	if (associated) {
 		WSABUF destBuff;
 		EncapsulateUDPPacket(&destBuff, (char *)buf, len, to);
+		const auto headerSize = static_cast<int>(destBuff.len) - len;
 
 		auto sended = Real_sendto(s, destBuff.buf, destBuff.len, 0, (const sockaddr*)&entryCopy.udpProxyAddr, sizeof(entryCopy.udpProxyAddr));
 		free(destBuff.buf);
 		
-		return sended;
+		// Winsock reports application payload bytes, not the SOCKS5 wire size.
+		return sended == SOCKET_ERROR ? SOCKET_ERROR : sended - headerSize;
 	}
 
 	return Real_sendto(s, buf, len, flags, to, tolen);
@@ -222,6 +224,7 @@ int WINAPI Mine_WSASendTo(SOCKET s,
 
 		WSABUF destBuff;
 		EncapsulateUDPPacket(&destBuff, lpBuffers->buf, lpBuffers->len, lpTo);
+		const auto headerSize = destBuff.len - lpBuffers->len;
 
 		auto status = Real_WSASendTo(
 			s,
@@ -236,6 +239,10 @@ int WINAPI Mine_WSASendTo(SOCKET s,
 		);
 
 		free(destBuff.buf);
+		// Only an immediate successful send has a usable output byte count.
+		if (status == ERROR_SUCCESS && lpNumberOfBytesSent != nullptr && *lpNumberOfBytesSent >= headerSize) {
+			*lpNumberOfBytesSent -= headerSize;
+		}
 		return status;
 	}
 
